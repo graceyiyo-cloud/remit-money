@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>匯款處理系統 | Remit Smooth</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Sortable/1.15.0/Sortable.min.js"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@300;400;500&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Noto Sans TC', sans-serif; background-color: #FAF9F6; color: #434343; }
+        .morandi-green { background-color: #7D8471; }
+        .tab-content { display: none; }
+        .tab-content.active { display: block; }
+        .input-field { width: 100%; padding: 10px; border: 1px solid #D1C7BD; border-radius: 8px; background: white; }
+        .input-field:focus { outline: none; border-color: #7D8471; ring: 1px solid #7D8471; }
+        .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .search-item:hover { background-color: #F3F4F1; }
+        
+        .sortable-ghost { opacity: 0.4; background-color: #F3F4F1; border: 2px dashed #7D8471 !important; }
+        .sortable-chosen { background-color: #fcfcfc; }
+        .drag-handle { cursor: grab; }
+        .drag-handle:active { cursor: grabbing; }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+
+    <div class="max-w-4xl mx-auto">
+        <header class="text-center mb-8">
+            <h1 class="text-2xl font-light tracking-widest text-[#7D8471]">匯款處理系統</h1>
+        </header>
+
+        <nav class="flex justify-center space-x-4 md:space-x-8 border-b border-stone-200 mb-8">
+            <button onclick="showTab('form')" id="t-form" class="pb-2 border-b-2 border-[#7D8471] text-[#7D8471]">填寫表單</button>
+            <button onclick="showTab('list')" id="t-list" class="pb-2 text-stone-400">待匯清單</button>
+            <button onclick="showTab('admin')" id="t-admin" class="pb-2 text-stone-400">資料管理</button>
+        </nav>
+
+        <section id="form" class="tab-content active space-y-6">
+            <div class="flex justify-center gap-4 mb-6">
+                <select id="mode-select" onchange="toggleMode()" class="bg-white border border-stone-200 px-4 py-2 rounded-full text-sm outline-none">
+                    <option value="netbank">企網銀模式</option>
+                    <option value="slip">匯款單模式</option>
+                </select>
+            </div>
+
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-stone-100 grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div class="netbank-only md:col-span-2">
+                    <label class="text-xs text-stone-400 mb-1 block">匯款日期 (格式：1150209)</label>
+                    <input type="text" id="remit-date" class="input-field" placeholder="1150209">
+                </div>
+
+                <div class="relative md:col-span-2">
+                    <label class="text-xs text-stone-400 mb-1 block">匯款戶名 (輸入關鍵字搜尋)</label>
+                    <input type="text" id="search-name" oninput="handleSearch(this.value)" class="input-field" placeholder="輸入關鍵字以辨識完整帳戶資訊...">
+                    <div id="search-results" class="absolute z-10 w-full bg-white shadow-2xl rounded-xl max-h-80 overflow-y-auto hidden border border-stone-100 mt-2 p-1"></div>
+                </div>
+
+                <div id="bank-group">
+                    <label class="text-xs text-stone-400 mb-1 block">銀行</label>
+                    <input type="text" id="bank-name" class="input-field bg-stone-50" readonly>
+                </div>
+
+                <div id="branch-group">
+                    <label class="text-xs text-stone-400 mb-1 block">分行</label>
+                    <input type="text" id="branch-name" class="input-field bg-stone-50" readonly>
+                </div>
+
+                <div>
+                    <label class="text-xs text-stone-400 mb-1 block">解款行/代碼</label>
+                    <input type="text" id="bank-code" class="input-field bg-stone-50" readonly>
+                </div>
+
+                <div>
+                    <label class="text-xs text-stone-400 mb-1 block">帳號</label>
+                    <input type="text" id="account-no" class="input-field bg-stone-50" readonly>
+                </div>
+
+                <div>
+                    <label class="text-xs text-stone-400 mb-1 block">金額</label>
+                    <input type="number" id="amount" class="input-field" placeholder="請輸入金額">
+                </div>
+
+                <div>
+                    <label class="text-xs text-stone-400 mb-1 block">備註 (手動填寫)</label>
+                    <input type="text" id="note" class="input-field" placeholder="請輸入本次匯款備註">
+                </div>
+
+                <div class="slip-only hidden md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 pt-4 border-t border-stone-100">
+                    <div class="relative">
+                        <label class="text-xs text-stone-400 mb-1 block">匯款人選擇</label>
+                        <select id="remitter-select" onchange="fillRemitter(this.value)" class="input-field">
+                            <option value="">請選擇匯款人...</option>
+                        </select>
+                        <input type="hidden" id="remitter">
+                    </div>
+                    <div><label class="text-xs text-stone-400 mb-1 block">匯款人ID</label><input type="text" id="remitter-id" class="input-field"></div>
+                    <div><label class="text-xs text-stone-400 mb-1 block">代理人名稱 (預設)</label><input type="text" id="agent" class="input-field" value="陳琬薏"></div>
+                    <div><label class="text-xs text-stone-400 mb-1 block">代理人ID (預設)</label><input type="text" id="agent-id" class="input-field" value="D222365131"></div>
+                </div>
+            </div>
+            <button onclick="saveToRecords()" class="w-full morandi-green text-white py-4 rounded-xl shadow-md font-medium tracking-widest hover:opacity-90 transition">儲存此筆資料</button>
+        </section>
+
+        <section id="list" class="tab-content">
+            <div class="flex flex-col md:flex-row justify-between items-center mb-6 gap-4">
+                <div class="flex items-center gap-2">
+                    <select id="filter-mode" onchange="loadRecords()" class="bg-stone-100 border-none px-4 py-2 rounded-lg text-sm outline-none">
+                        <option value="all">顯示全部模式</option>
+                        <option value="企網銀">僅顯示：企網銀</option>
+                        <option value="匯款單">僅顯示：匯款單</option>
+                    </select>
+                    <button onclick="clearAllRecords()" class="text-red-400 text-xs hover:underline ml-4">⚠️ 清空全部紀錄</button>
+                </div>
+                <button onclick="exportToExcel()" class="morandi-green text-white px-8 py-3 rounded-xl text-sm shadow-md w-full md:w-auto font-medium">匯出當前篩選結果 (Excel)</button>
+            </div>
+            <div class="bg-white rounded-2xl shadow-sm border border-stone-100 table-container">
+                <table class="w-full text-left text-sm min-w-[700px]">
+                    <thead class="bg-stone-50 text-stone-400">
+                        <tr>
+                            <th class="p-4 font-normal w-12 text-center">#</th>
+                            <th class="p-4 font-normal w-24">模式</th>
+                            <th class="p-4 font-normal">日期</th>
+                            <th class="p-4 font-normal">戶名</th>
+                            <th class="p-4 font-normal">銀行/帳號</th>
+                            <th class="p-4 font-normal">金額</th>
+                            <th class="p-4 font-normal">備註</th>
+                            <th class="p-4 font-normal w-12">排序</th>
+                        </tr>
+                    </thead>
+                    <tbody id="record-table-body"></tbody>
+                </table>
+            </div>
+        </section>
+
+        <section id="admin" class="tab-content space-y-8">
+            <div class="bg-white p-8 rounded-3xl border-2 border-dashed border-stone-200 text-center">
+                <input type="file" id="excel-upload" accept=".xlsx, .xls" class="hidden" onchange="importData(this)">
+                <label for="excel-upload" class="cursor-pointer border border-[#7D8471] text-[#7D8471] px-10 py-2 rounded-full inline-block hover:bg-stone-50 transition text-sm">選擇檔案並覆蓋資料庫</label>
+            </div>
+            <div id="db-preview">
+                <h3 class="text-sm font-medium text-stone-400 mb-4">資料庫完整清單：</h3>
+                <div class="bg-white rounded-2xl border border-stone-100 table-container max-h-96 overflow-y-auto">
+                    <table class="w-full text-left text-xs">
+                        <thead class="bg-stone-50 sticky top-0">
+                            <tr>
+                                <th class="p-3">戶名</th>
+                                <th class="p-3">銀行</th>
+                                <th class="p-3">分行</th>
+                                <th class="p-3">解款行</th>
+                                <th class="p-3">帳號</th>
+                                <th class="p-3">備註庫</th>
+                            </tr>
+                        </thead>
+                        <tbody id="beneficiary-list-body"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+    </div>
+
+    <script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyAlKzsOyxFKa-YugMyTlT0HUjcq1gm3oiM",
+            authDomain: "remit-money-8629b.firebaseapp.com",
+            projectId: "remit-money-8629b",
+            storageBucket: "remit-money-8629b.firebasestorage.app",
+            messagingSenderId: "575338574592",
+            appId: "1:575338574592:web:dad8d899cafdcc2aa4f9e5"
+        };
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+
+        const defaultRemitters = [
+            { name: "陳琬薏", id: "D222365131" },
+            { name: "亞鼎營造有限公司", id: "96908121" },
+            { name: "李應吉", id: "P122253311" },
+            { name: "蔡孟諺", id: "D121855134" },
+            { name: "王夢涵", id: "R222130620" },
+            { name: "幸福家房產事業有限公司", id: "45897332" },
+            { name: "瀞川建設事業有限公司", id: "54570647" },
+            { name: "上川開發有限公司", id: "83706236" },
+            { name: "聿川建設事業股份有限公司", id: "82906073" },
+            { name: "品川設計工程行錢薇臨", id: "40866296" }
+        ];
+
+        function getMinguoDate() {
+            const now = new Date();
+            const year = now.getFullYear() - 1911;
+            const month = String(now.getMonth() + 1).padStart(2, '0');
+            const day = String(now.getDate()).padStart(2, '0');
+            return `${year}${month}${day}`;
+        }
+
+        function initRemitterSelect() {
+            const select = document.getElementById('remitter-select');
+            select.innerHTML = '<option value="">請選擇匯款人...</option>';
+            defaultRemitters.forEach(r => {
+                const opt = document.createElement('option');
+                opt.value = r.name;
+                opt.textContent = `${r.name} (${r.id})`;
+                opt.dataset.id = r.id;
+                select.appendChild(opt);
+            });
+        }
+
+        function fillRemitter(name) {
+            const select = document.getElementById('remitter-select');
+            const selectedOption = select.options[select.selectedIndex];
+            document.getElementById('remitter').value = name;
+            document.getElementById('remitter-id').value = selectedOption.dataset.id || '';
+        }
+
+        function showTab(tabId) {
+            document.querySelectorAll('.tab-content').forEach(el => el.classList.remove('active'));
+            document.getElementById(tabId).classList.add('active');
+            document.querySelectorAll('nav button').forEach(el => {
+                el.classList.remove('border-b-2', 'border-[#7D8471]', 'text-[#7D8471]');
+                el.classList.add('text-stone-400');
+            });
+            document.getElementById('t-' + tabId).classList.add('border-b-2', 'border-[#7D8471]', 'text-[#7D8471]');
+            if(tabId === 'list') loadRecords();
+            if(tabId === 'admin') loadBeneficiaryList();
+        }
+
+        async function handleSearch(val) {
+            if(val.length < 1) { document.getElementById('search-results').classList.add('hidden'); return; }
+            const snapshot = await db.collection("beneficiaries").get();
+            const list = snapshot.docs.map(doc => doc.data());
+            const filtered = list.filter(b => b.戶名.includes(val) || (b.備註 && b.備註.includes(val)));
+            const resDiv = document.getElementById('search-results');
+            resDiv.innerHTML = '';
+            filtered.forEach(item => {
+                const div = document.createElement('div');
+                div.className = 'p-4 search-item cursor-pointer border-b border-stone-50';
+                div.innerHTML = `<div class="text-sm font-medium">${item.戶名}</div><div class="text-[11px] text-stone-400">${item.銀行} | ${item.分行} | ${item.帳號} <br><span class="text-[#7D8471]">備註：${item.備註 || '無'}</span></div>`;
+                div.onclick = () => fillForm(item);
+                resDiv.appendChild(div);
+            });
+            resDiv.classList.toggle('hidden', filtered.length === 0);
+        }
+
+        function fillForm(item) {
+            document.getElementById('search-name').value = item.戶名;
+            document.getElementById('bank-name').value = item.銀行 || '';
+            document.getElementById('branch-name').value = item.分行 || '';
+            document.getElementById('bank-code').value = item.解款行 || '';
+            document.getElementById('account-no').value = item.帳號 || '';
+            document.getElementById('note').value = '';
+            document.getElementById('search-results').classList.add('hidden');
+        }
+
+        function toggleMode() {
+            const mode = document.getElementById('mode-select').value;
+            document.querySelectorAll('.netbank-only').forEach(el => mode === 'netbank' ? el.classList.remove('hidden') : el.classList.add('hidden'));
+            document.querySelectorAll('.slip-only').forEach(el => mode === 'slip' ? el.classList.remove('hidden') : el.classList.add('hidden'));
+            document.getElementById('bank-group').classList.toggle('hidden', mode === 'netbank');
+            document.getElementById('branch-group').classList.toggle('hidden', mode === 'netbank');
+        }
+
+        async function saveToRecords() {
+            const name = document.getElementById('search-name').value;
+            if(!name) return alert("請輸入戶名");
+            const mode = document.getElementById('mode-select').value;
+            const data = {
+                mode: mode === 'netbank' ? '企網銀' : '匯款單',
+                remitDate: mode === 'netbank' ? document.getElementById('remit-date').value : '',
+                戶名: name,
+                銀行: document.getElementById('bank-name').value,
+                分行: document.getElementById('branch-name').value,
+                解款行: document.getElementById('bank-code').value,
+                帳號: document.getElementById('account-no').value,
+                金額: document.getElementById('amount').value,
+                備註: document.getElementById('note').value,
+                匯款人: document.getElementById('remitter').value,
+                匯款人ID: document.getElementById('remitter-id').value,
+                代理人: document.getElementById('agent').value,
+                代理人ID: document.getElementById('agent-id').value,
+                timestamp: firebase.firestore.FieldValue.serverTimestamp(),
+                order: Date.now()
+            };
+            await db.collection("records").add(data);
+            resetForm();
+        }
+
+        function resetForm() {
+            const currentRemitDate = document.getElementById('remit-date').value;
+            document.getElementById('search-name').value = '';
+            document.getElementById('bank-name').value = '';
+            document.getElementById('branch-name').value = '';
+            document.getElementById('bank-code').value = '';
+            document.getElementById('account-no').value = '';
+            document.getElementById('amount').value = '';
+            document.getElementById('note').value = '';
+            document.getElementById('remitter-select').value = '';
+            document.getElementById('remitter').value = '';
+            document.getElementById('remitter-id').value = '';
+            document.getElementById('agent').value = '陳琬薏';
+            document.getElementById('agent-id').value = 'D222365131';
+            if(!currentRemitDate) {
+                document.getElementById('remit-date').value = getMinguoDate();
+            }
+        }
+
+        async function loadRecords() {
+            const filter = document.getElementById('filter-mode').value;
+            const snapshot = await db.collection("records").orderBy("order", "asc").get();
+            const body = document.getElementById('record-table-body');
+            body.innerHTML = '';
+            let index = 1;
+            snapshot.forEach(doc => {
+                const d = doc.data();
+                if (filter !== 'all' && d.mode !== filter) return;
+                const tr = document.createElement('tr');
+                tr.className = 'border-b border-stone-50 bg-white';
+                tr.dataset.id = doc.id;
+                tr.innerHTML = `
+                    <td class="p-4 text-xs text-stone-300 text-center font-mono">${String(index++).padStart(2, '0')}</td>
+                    <td class="p-4 text-xs ${d.mode === '企網銀' ? 'text-blue-400' : 'text-orange-400'}">${d.mode}</td>
+                    <td class="p-4 text-xs text-stone-400">${d.remitDate || '-'}</td>
+                    <td class="p-4 font-medium">${d.戶名}</td>
+                    <td class="p-4 text-xs text-stone-400">${d.銀行}<br>${d.帳號}</td>
+                    <td class="p-4 text-[#7D8471]">$${Number(d.金額).toLocaleString()}</td>
+                    <td class="p-4 text-xs text-stone-400">${d.備註 || '-'}</td>
+                    <td class="p-4 text-center"><span class="drag-handle text-stone-300">☰</span></td>
+                `;
+                body.appendChild(tr);
+            });
+            new Sortable(body, {
+                handle: '.drag-handle',
+                animation: 150,
+                ghostClass: 'sortable-ghost',
+                onEnd: function() {
+                    const rows = body.querySelectorAll('tr');
+                    rows.forEach((row, i) => { row.cells[0].innerText = String(i + 1).padStart(2, '0'); });
+                }
+            });
+        }
+
+        async function exportToExcel() {
+            const filter = document.getElementById('filter-mode').value;
+            const snapshot = await db.collection("records").orderBy("order", "asc").get();
+            const data = [];
+            let index = 1;
+            snapshot.forEach(doc => {
+                const d = doc.data();
+                if (filter === 'all' || d.mode === filter) {
+                    const formattedIdx = String(index++).padStart(2, '0');
+                    let row = {};
+                    if (filter === '企網銀') {
+                        row = { "序號": formattedIdx, "解款行": d.解款行, "帳號": d.帳號, "戶名": d.戶名, "金額": d.金額 };
+                    } else if (filter === '匯款單') {
+                        row = { "帳號": d.帳號, "戶名": d.戶名, "金額": d.金額, "匯款人": d.匯款人, "匯款人ID": d.匯款人ID, "代理人": d.代理人, "代理人ID": d.代理人ID, "序號": formattedIdx };
+                    } else {
+                        row = { "序號": formattedIdx, "模式": d.mode, "日期": d.remitDate, "解款行": d.解款行, "帳號": d.帳號, "戶名": d.戶名, "金額": d.金額, "備註": d.備註 };
+                    }
+                    data.push(row);
+                }
+            });
+            if (data.length === 0) return alert("目前無資料可匯出");
+            const ws = XLSX.utils.json_to_sheet(data);
+            const wb = XLSX.utils.book_new();
+            XLSX.utils.book_append_sheet(wb, ws, "匯款清單");
+            const fileName = filter === 'all' ? '全部匯款清單' : `${filter}清單`;
+            XLSX.writeFile(wb, `${new Date().toISOString().split('T')[0]}_${fileName}.xlsx`);
+        }
+
+        async function importData(input) {
+            if(!confirm("即將覆蓋銀行資料庫，確定嗎？")) return;
+            const reader = new FileReader();
+            reader.onload = async (e) => {
+                const workbook = XLSX.read(e.target.result, { type: 'binary' });
+                const json = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]]);
+                const batch = db.batch();
+                const old = await db.collection("beneficiaries").get();
+                old.forEach(d => batch.delete(d.ref));
+                json.forEach(row => {
+                    const ref = db.collection("beneficiaries").doc();
+                    batch.set(ref, { 銀行: row.銀行 || '', 分行: row.分行 || '', 解款行: row.解款行 || '', 帳號: row.帳號 || '', 戶名: row.戶名 || '', 備註: row.備註 || '' });
+                });
+                await batch.commit();
+                alert("更新成功");
+                loadBeneficiaryList();
+            };
+            reader.readAsBinaryString(input.files[0]);
+        }
+
+        async function clearAllRecords() {
+            if(!confirm("確定清空目前所有待匯紀錄嗎？")) return;
+            const snapshot = await db.collection("records").get();
+            const batch = db.batch();
+            snapshot.docs.forEach(d => batch.delete(d.ref));
+            await batch.commit();
+            loadRecords();
+        }
+
+        async function loadBeneficiaryList() {
+            const snapshot = await db.collection("beneficiaries").get();
+            const body = document.getElementById('beneficiary-list-body');
+            body.innerHTML = '';
+            snapshot.forEach(doc => {
+                const d = doc.data();
+                body.innerHTML += `
+                    <tr class="border-b border-stone-50">
+                        <td class="p-3 font-medium">${d.戶名}</td>
+                        <td class="p-3 text-stone-500">${d.銀行 || '-'}</td>
+                        <td class="p-3 text-stone-500">${d.分行 || '-'}</td>
+                        <td class="p-3 text-stone-500">${d.解款行 || '-'}</td>
+                        <td class="p-3 text-stone-500">${d.帳號}</td>
+                        <td class="p-3 text-stone-300 italic">${d.備註 || '-'}</td>
+                    </tr>`;
+            });
+        }
+
+        initRemitterSelect();
+        document.getElementById('remit-date').value = getMinguoDate();
+        toggleMode();
+    </script>
+</body>
+</html>
