@@ -128,7 +128,7 @@
                             <th class="p-4 font-normal">銀行/帳號</th>
                             <th class="p-4 font-normal">金額</th>
                             <th class="p-4 font-normal">備註</th>
-                            <th class="p-4 font-normal w-12">排序</th>
+                            <th class="p-4 font-normal w-24 text-center">操作</th>
                         </tr>
                     </thead>
                     <tbody id="record-table-body"></tbody>
@@ -325,7 +325,12 @@
                     <td class="p-4 text-xs text-stone-400">${d.銀行}<br>${d.帳號}</td>
                     <td class="p-4 text-[#7D8471]">$${Number(d.金額).toLocaleString()}</td>
                     <td class="p-4 text-xs text-stone-400">${d.備註 || '-'}</td>
-                    <td class="p-4 text-center"><span class="drag-handle text-stone-300">☰</span></td>
+                    <td class="p-4 text-center">
+                        <div class="flex justify-center items-center gap-3">
+                            <span class="drag-handle text-stone-300 cursor-grab">☰</span>
+                            <button onclick="deleteRecord('${doc.id}')" class="text-stone-300 hover:text-red-400 transition" title="刪除筆紀錄">🗑️</button>
+                        </div>
+                    </td>
                 `;
                 body.appendChild(tr);
             });
@@ -338,6 +343,12 @@
                     rows.forEach((row, i) => { row.cells[0].innerText = String(i + 1).padStart(2, '0'); });
                 }
             });
+        }
+
+        async function deleteRecord(id) {
+            if(!confirm("確定要刪除這筆紀錄嗎？")) return;
+            await db.collection("records").doc(id).delete();
+            loadRecords(); // 重新載入列表
         }
 
         async function exportToExcel() {
